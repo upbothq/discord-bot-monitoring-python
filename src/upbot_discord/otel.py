@@ -12,6 +12,7 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import threading
 import urllib.request
 from collections import OrderedDict
 from collections.abc import Sequence
@@ -41,6 +42,9 @@ MAX_HELD_TRACES = 2_000
 #: Spans held back at most, whatever their traces: keeps the memory of a busy bot bounded.
 MAX_HELD_SPANS = 10_000
 
+#: Traces remembered as dropped, so their late spans are left out too.
+MAX_DROPPED_TRACES = 20_000
+
 EXPORT_TIMEOUT = 10.0
 
 _provider: Optional[TracerProvider] = None
@@ -56,11 +60,18 @@ class HeldTraces:
     """
     Traces outside the sample rate that are still recorded because failed traces are kept: their
     spans wait here and are only exported once one of them fails.
+
+    The sampler holds a trace on the event loop, the batch processor releases spans from its own
+    thread: every access goes through a lock.
     """
 
     def __init__(self) -> None:
-        # None once the root span ended without an error: later spans of the trace are dropped too
-        self._traces: OrderedDict[int, Optional[list[ReadableSpan]]] = OrderedDict()
+        self._lock = threading.Lock()
+        # Traces waiting to know whether they fail, with the spans that ended so far
+        self._held: OrderedDict[int, list[ReadableSpan]] = OrderedDict()
+        # Traces dropped for good: their root ended without an error, or they were evicted. Kept
+        # apart, so the many unsampled traces that end fine never push out the ones still waiting
+        self._dropped: OrderedDict[int, None] = OrderedDict()
         self._held_spans = 0
 
     @property
@@ -68,50 +79,52 @@ class HeldTraces:
         return self._held_spans
 
     def hold(self, trace_id: int) -> None:
-        if len(self._traces) >= MAX_HELD_TRACES:
-            _, oldest = self._traces.popitem(last=False)
-            self._held_spans -= len(oldest or [])
+        with self._lock:
+            if len(self._held) >= MAX_HELD_TRACES:
+                self._drop(next(iter(self._held)))
 
-        self._traces[trace_id] = []
+            self._held[trace_id] = []
 
-    def _evict_spans(self) -> None:
-        for trace_id, held in self._traces.items():
-            if self._held_spans <= MAX_HELD_SPANS:
-                return
+    def _drop(self, trace_id: int) -> None:
+        """Stops holding a trace: its spans so far and its later ones are not exported."""
+        held = self._held.pop(trace_id, None)
+        self._held_spans -= len(held or [])
 
-            if held is not None:
-                self._held_spans -= len(held)
-                self._traces[trace_id] = None
+        if len(self._dropped) >= MAX_DROPPED_TRACES:
+            self._dropped.popitem(last=False)
+
+        self._dropped[trace_id] = None
 
     def release(self, spans: Sequence[ReadableSpan]) -> list[ReadableSpan]:
         """Returns the spans to export now, keeping back the ones of traces that did not fail yet."""
         ready: list[ReadableSpan] = []
 
-        for span in spans:
-            trace_id = span.context.trace_id if span.context else 0
+        with self._lock:
+            for span in spans:
+                trace_id = span.context.trace_id if span.context else 0
 
-            if trace_id not in self._traces:
-                ready.append(span)
-                continue
+                if trace_id in self._dropped:
+                    continue
 
-            held = self._traces[trace_id]
+                held = self._held.get(trace_id)
 
-            if held is None:
-                continue
+                if held is None:
+                    ready.append(span)
+                elif span.status.status_code is StatusCode.ERROR:
+                    # The trace failed: send what was held, the spans after it are not held anymore
+                    self._held_spans -= len(held)
+                    del self._held[trace_id]
+                    ready.extend(held)
+                    ready.append(span)
+                elif span.parent is None:
+                    self._drop(trace_id)
+                else:
+                    held.append(span)
+                    self._held_spans += 1
 
-            if span.status.status_code is StatusCode.ERROR:
-                # The trace failed: send what was held, the spans after it are not held anymore
-                self._held_spans -= len(held)
-                del self._traces[trace_id]
-                ready.extend(held)
-                ready.append(span)
-            elif span.parent is None:
-                self._held_spans -= len(held)
-                self._traces[trace_id] = None
-            else:
-                held.append(span)
-                self._held_spans += 1
-                self._evict_spans()
+                    # Oldest traces first, until the spans fit again
+                    while self._held_spans > MAX_HELD_SPANS and self._held:
+                        self._drop(next(iter(self._held)))
 
         return ready
 

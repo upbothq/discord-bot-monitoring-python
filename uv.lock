@@ -1851,7 +1851,7 @@ wheels = [
 
 [[package]]
 name = "upbot-discord-bot-monitoring"
-version = "0.2.0"
+version = "0.2.1"
 source = { editable = "." }
 dependencies = [
     { name = "discord-py" },

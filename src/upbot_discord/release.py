@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Optional
 
@@ -37,7 +38,7 @@ def detect_release(directory: Optional[str] = None) -> Optional[dict[str, str]]:
     if from_env:
         return {"id": from_env[:100], "source": "env"}
 
-    root = Path(directory or os.getcwd())
+    root = Path(directory) if directory else bot_directory()
 
     try:
         commit = git_commit(root)
@@ -50,6 +51,20 @@ def detect_release(directory: Optional[str] = None) -> Optional[dict[str, str]]:
         return {"id": digest, "source": "files"} if digest else None
     except Exception:
         return None
+
+
+def bot_directory() -> Path:
+    """
+    The directory of the script that started the bot, rather than the working directory: a bot
+    started by systemd or a panel often runs from / or from its host's home.
+    """
+    main = sys.modules.get("__main__")
+    path = getattr(main, "__file__", None)
+
+    if isinstance(path, str) and path:
+        return Path(path).resolve().parent
+
+    return Path.cwd()
 
 
 def _read(path: Path) -> Optional[str]:

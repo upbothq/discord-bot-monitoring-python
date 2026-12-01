@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 import os
 import sys
 import time
@@ -8,6 +9,9 @@ from typing import Any, Optional
 
 #: Walking every guild is not free on big bots: caches are measured about once a minute.
 INTERVAL = 60.0
+
+#: Members read at most to count presences, the rest is extrapolated.
+PRESENCE_SAMPLE = 20_000
 
 #: discord.js names of the events, which the dashboard reads to recommend a lighter setup.
 DISCORD_JS_EVENTS = {
@@ -52,6 +56,23 @@ def rss_bytes() -> int:
         return int(peak) if sys.platform == "darwin" else int(peak) * 1024
     except Exception:
         return 0
+
+
+def count_presences(member_lists: list[Any], total: int) -> int:
+    """
+    Members holding a presence: discord.py keeps it on the member, the ones not offline have one.
+    This runs on the event loop: past PRESENCE_SAMPLE members, one member in N is read and the
+    count scaled, so a bot with millions of members does not block for a second every minute.
+    """
+    step = max(1, math.ceil(total / PRESENCE_SAMPLE))
+    online = 0
+
+    for members in member_lists:
+        for member in members[::step]:
+            if str(getattr(member, "raw_status", "offline")) != "offline":
+                online += 1
+
+    return min(total, online * step)
 
 
 def megabytes(size: int) -> float:
@@ -109,6 +130,7 @@ class RuntimeCollector:
         }
         intents = getattr(client, "intents", None)
         presences = bool(getattr(intents, "presences", False))
+        member_lists: list[Any] = []
 
         for guild in getattr(client, "guilds", []) or []:
             caches["guilds"] += 1
@@ -118,15 +140,15 @@ class RuntimeCollector:
             caches["members"] += len(members)
 
             if presences:
-                # discord.py keeps presences on the members, the ones not offline hold one
-                caches["presences"] += sum(
-                    1 for member in members if str(getattr(member, "raw_status", "offline")) != "offline"
-                )
+                member_lists.append(members)
 
             for channel in list(getattr(guild, "voice_channels", []) or []) + list(
                 getattr(guild, "stage_channels", []) or []
             ):
                 caches["voice_states"] += len(getattr(channel, "voice_states", {}) or {})
+
+        if presences:
+            caches["presences"] = count_presences(member_lists, caches["members"])
 
         rss = megabytes(rss_bytes())
         value = getattr(intents, "value", None)

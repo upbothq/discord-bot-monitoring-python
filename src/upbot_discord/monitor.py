@@ -18,6 +18,7 @@ from .collectors.interactions import InteractionCollector
 from .collectors.rate_limits import RateLimitCollector
 from .collectors.runtime import RuntimeCollector, rss_bytes
 from .collectors.shards import ShardCollector, total_shard_count
+from .errors import SpanErrors
 from .gateway import GatewayHooks
 from .http import HttpObserver
 from .logger import enable_debug, logger
@@ -149,6 +150,14 @@ class BotMonitor:
             client, self._interactions, events, self._ensure_started, self._tracing if tracing else None
         )
         self._gateway.register()
+        # Listeners and commands that raise mark their span failed, only when spans can be recorded
+        self._span_errors: Optional[SpanErrors] = (
+            SpanErrors() if tracing and self._tracing.available else None
+        )
+
+        if self._span_errors is not None:
+            self._span_errors.register()
+
         HttpObserver(self._interactions, self._rate_limits, self._ensure_started).attach(client)
         self._patch_close()
 
@@ -190,6 +199,9 @@ class BotMonitor:
 
         if self._gateway is not None:
             self._gateway.unregister()
+
+        if getattr(self, "_span_errors", None) is not None:
+            self._span_errors.unregister()
 
         if self._interactions is not None:
             self._interactions.close()

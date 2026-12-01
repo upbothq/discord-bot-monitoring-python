@@ -247,3 +247,60 @@ async def test_event_listeners_run_inside_one_span_per_event():
     assert seen[0].name == "message"
     # An event without listeners starts no task and gets no span
     assert len(memory.spans) == 2
+
+
+def test_traces_that_end_fine_never_push_out_the_held_ones():
+    """A busy bot ends many unsampled traces fine: a held interaction must still keep its failure."""
+    from upbot_discord.otel import MAX_HELD_TRACES
+
+    set_remote_sampling(TraceSampling(rate=0.0, errors_only=True))
+    held, memory = HeldTraces(), Memory()
+    tracer = provider(1.0, held, memory).get_tracer("test")
+
+    slow = tracer.start_span("interaction /slow")
+
+    for index in range(MAX_HELD_TRACES * 2):
+        with tracer.start_as_current_span(f"event {index}"):
+            pass
+
+    with trace_use(slow), tracer.start_as_current_span("SELECT 1"):
+        pass
+
+    slow.set_status(Status(StatusCode.ERROR, "boom"))
+    slow.end()
+
+    assert [span.name for span in memory.spans] == ["SELECT 1", "interaction /slow"]
+
+
+def test_a_listener_error_logged_by_discord_py_fails_its_span():
+    import logging
+
+    from upbot_discord.errors import SpanErrors
+
+    memory = Memory()
+    tracer_provider = TracerProvider()
+    tracer_provider.add_span_processor(SimpleSpanProcessor(memory))
+    errors = SpanErrors()
+    errors.register()
+
+    try:
+        with tracer_provider.get_tracer("test").start_as_current_span("event message"):
+            try:
+                raise ValueError("listener failed")
+            except ValueError:
+                # What Client.on_error does by default
+                logging.getLogger("discord.client").exception("Ignoring exception in on_message")
+    finally:
+        errors.unregister()
+
+    [span] = memory.spans
+
+    assert span.status.status_code is StatusCode.ERROR
+    assert span.events[0].name == "exception"
+    assert logging.getLogger("discord.client").filters == []
+
+
+def trace_use(span):
+    from opentelemetry import trace
+
+    return trace.use_span(span, end_on_exit=False)

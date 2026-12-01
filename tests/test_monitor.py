@@ -271,3 +271,47 @@ async def test_interactions_and_guild_errors_through_discord_py(dash):
     monitor.destroy()
     await session.close()
     await runner.cleanup()
+
+
+async def test_created_in_setup_hook_it_attaches_to_the_open_session(dash):
+    """commands.Bot users create the monitor in setup_hook, after discord.py opened its session."""
+
+    async def messages(request: web.Request) -> web.Response:
+        return web.json_response({}, headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset-After": "1.5"})
+
+    app = web.Application()
+    app.router.add_post("/api/v10/channels/{id}/messages", messages)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "127.0.0.1", 0)
+    await site.start()
+    port = site._server.sockets[0].getsockname()[1]
+
+    client = ready_client()
+    await log_in(client)
+    # The session discord.py opened at login, without any trace configuration of ours
+    session = aiohttp.ClientSession(connector=aiohttp.TCPConnector(resolver=DiscordResolver(port)))
+    client.http._HTTPClient__session = session
+
+    monitor = BotMonitor(client, token="test-token", endpoint=dash.endpoint)
+
+    async with session.post(f"http://discord.com:{port}/api/v10/channels/1500000000000000001/messages") as r:
+        await r.read()
+
+    mark_ready(client)
+    report = await dash.next_report()
+
+    assert report["rate_limits"] == [
+        {
+            "route": "/channels/:id/messages",
+            "method": "POST",
+            "scope": "user",
+            "global": False,
+            "hits": 1,
+            "max_retry_after_ms": 1500,
+        }
+    ]
+
+    monitor.destroy()
+    await session.close()
+    await runner.cleanup()

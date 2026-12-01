@@ -45,3 +45,16 @@ def test_source_hash_ignores_virtualenvs_and_caches(monkeypatch, tmp_path: Path)
     (tmp_path / "bot.py").write_text("print('changed')\n")
 
     assert source_hash(tmp_path) != before
+
+
+def test_the_bot_directory_is_the_one_of_its_script(monkeypatch, tmp_path: Path):
+    import sys
+    from types import SimpleNamespace
+
+    from upbot_discord.release import bot_directory
+
+    (tmp_path / "bot.py").write_text("print('hi')\n")
+    monkeypatch.setitem(sys.modules, "__main__", SimpleNamespace(__file__=str(tmp_path / "bot.py")))
+    monkeypatch.chdir("/")
+
+    assert bot_directory() == tmp_path.resolve()

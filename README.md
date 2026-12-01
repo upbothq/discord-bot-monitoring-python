@@ -42,7 +42,7 @@ Works with discord.py 2.0 and later, `Client`, `commands.Bot` and their auto-sha
 pip install upbot-discord-bot-monitoring
 ```
 
-3. Create the monitor next to your client, **before** `client.run()` or `client.start()`:
+3. Create the monitor next to your client, before `client.run()`:
 
 ```python
 import os
@@ -59,7 +59,15 @@ client.run(os.environ["DISCORD_TOKEN"])
 
 Your bot shows up in Upbot within seconds. `token` defaults to the `UPBOT_TOKEN` environment variable.
 
-With a `commands.Bot` started from `async with bot:`, create the monitor before `await bot.start(...)`. It has to exist before the bot logs in: it follows the requests of discord.py through the client's `http_trace`, which is only read at login.
+With a `commands.Bot`, you can also create it in `setup_hook`:
+
+```python
+class MyBot(commands.Bot):
+    async def setup_hook(self) -> None:
+        BotMonitor(self)
+```
+
+Before the login, the monitor follows the requests of discord.py through the client's `http_trace`. Created later, in `setup_hook` or `on_ready`, it adds itself to the HTTP session discord.py already opened.
 
 ## Options
 

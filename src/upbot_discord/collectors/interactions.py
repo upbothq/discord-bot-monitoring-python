@@ -342,8 +342,10 @@ class InteractionCollector:
     def _forget_expired(self) -> None:
         now = time.monotonic()
 
-        # Oldest first: dicts keep insertion order
-        for tracked in list(self._by_id.values()):
+        # Oldest first: dicts keep insertion order, only the expired ones at the front are read
+        while self._by_id:
+            tracked = next(iter(self._by_id.values()))
+
             if now - tracked.received_at < TOKEN_TTL and len(self._by_id) < MAX_TRACKED:
                 break
 

@@ -27,7 +27,7 @@ class HttpObserver:
         self._on_first_request = on_first_request
 
     def attach(self, client: Any) -> bool:
-        """Adds the callbacks to the trace configuration of the client, before it logs in."""
+        """Follows the requests of the client: through http_trace before its login, its session after."""
         http = getattr(client, "http", None)
 
         if http is None or not hasattr(http, "http_trace"):
@@ -36,32 +36,53 @@ class HttpObserver:
             )
             return False
 
-        if getattr(client, "user", None) is not None:
-            logger.warning(
-                "BotMonitor was created after the client logged in: interactions and rate limits are not "
-                "measured, create it before client.start() or client.run()"
-            )
-            return False
+        import aiohttp
 
         trace = http.http_trace
 
-        if trace is None:
-            import aiohttp
+        if getattr(client, "user", None) is None and (trace is None or not trace.on_request_start.frozen):
+            # Before the login: discord.py hands this trace configuration to the session it opens
+            if trace is None:
+                trace = aiohttp.TraceConfig()
+                http.http_trace = trace
 
-            trace = aiohttp.TraceConfig()
-            http.http_trace = trace
+            self._add_callbacks(trace)
 
-        if trace.on_request_start.frozen:
+            return True
+
+        return self._attach_to_session(http)
+
+    def _attach_to_session(self, http: Any) -> bool:
+        """
+        Created after the login, in setup_hook or on_ready: the session of discord.py is already
+        open. aiohttp reads the trace configurations of a session on every request, so one added to
+        its list still sees every request after it. Both attributes are private: without them the
+        monitor only misses the REST metrics.
+        """
+        import aiohttp
+
+        session = getattr(http, "_HTTPClient__session", None)
+        configs = getattr(session, "_trace_configs", None)
+
+        if not isinstance(session, aiohttp.ClientSession) or session.closed or not isinstance(configs, list):
             logger.warning(
-                "The http_trace of the client is already in use by a session, it cannot be extended"
+                "BotMonitor was created after the client logged in and its HTTP session is out of reach: "
+                "interactions and rate limits are not measured, create it before client.start()"
             )
             return False
 
+        trace = aiohttp.TraceConfig()
+        self._add_callbacks(trace)
+        trace.freeze()
+        configs.append(trace)
+        logger.debug("Attached to the HTTP session discord.py already opened")
+
+        return True
+
+    def _add_callbacks(self, trace: Any) -> None:
         trace.on_request_start.append(self._on_request_start)
         trace.on_request_end.append(self._on_request_end)
         trace.on_request_exception.append(self._on_request_exception)
-
-        return True
 
     @staticmethod
     def _request(
