@@ -11,7 +11,7 @@
 
 <p align="center">
 	<strong>Your Discord bot, seen from the inside.</strong><br>
-	Uptime, shards, commands, traces, rate limits and memory for discord.py bots, in your <a href="https://upbot.app">Upbot</a> dashboard.
+	Uptime, shards, commands, traces, rate limits and memory for discord.py and disnake bots, in your <a href="https://upbot.app">Upbot</a> dashboard.
 </p>
 
 <p align="center">
@@ -29,9 +29,9 @@
 - **Errors per server**: Discord API errors with the missing permission, attributed to the command or event that made them.
 - **Rate limits**: per route, global, and invalid requests before Cloudflare bans your bot.
 - **Traces**: your SQL and HTTP calls inside every command and event, when OpenTelemetry is installed.
-- **Memory**: discord.py cache sizes and the process memory.
+- **Memory**: cache sizes of the Discord library and the process memory.
 
-Works with discord.py 2.0 and later, `Client`, `commands.Bot` and their auto-sharded versions, on Python 3.9 and later.
+Works with discord.py 2.0 and later and disnake 2.4 and later, their clients and bots, sharded or not, on Python 3.9 and later.
 
 ## Get started
 
@@ -47,7 +47,7 @@ pip install upbot-discord-bot-monitoring
 ```python
 import os
 
-import discord
+import discord  # or disnake
 from upbot_discord import BotMonitor
 
 client = discord.Client(intents=discord.Intents.default())
@@ -56,6 +56,8 @@ BotMonitor(client, token=os.environ["UPBOT_TOKEN"])
 
 client.run(os.environ["DISCORD_TOKEN"])
 ```
+
+The SDK does not install a Discord library: it uses the one of your bot.
 
 Your bot shows up in Upbot within seconds. `token` defaults to the `UPBOT_TOKEN` environment variable.
 
@@ -67,7 +69,7 @@ class MyBot(commands.Bot):
         BotMonitor(self)
 ```
 
-Before the login, the monitor follows the requests of discord.py through the client's `http_trace`. Created later, in `setup_hook` or `on_ready`, it adds itself to the HTTP session discord.py already opened.
+Before the login, the monitor follows the requests of discord.py through the client's `http_trace`. Created later, in `setup_hook` or `on_ready`, it adds itself to the HTTP session discord.py already opened. disnake takes no `http_trace`: the monitor joins its session when the bot connects to the gateway.
 
 ## Options
 
@@ -125,17 +127,23 @@ Each trace is kept or dropped as a whole, so a kept command keeps all its SQL an
 
 ## How it works
 
-The SDK only reads public state of discord.py, with one exception:
+The SDK reads the public state of the library, and touches a few private parts where there is no public way, each with a fallback:
 
-- REST requests are followed through `http_trace`, the aiohttp trace configuration discord.py takes since 2.0. If you pass your own, the SDK adds its callbacks to it.
+- REST requests are followed through aiohttp trace configurations. discord.py takes one since 2.0 (`http_trace`); if you pass your own, the SDK adds its callbacks to it. When the HTTP session is already open (created in `setup_hook`, or with disnake), the SDK adds its configuration to that session (private: `_HTTPClient__session`, aiohttp's `_trace_configs`). Without them, only the REST metrics are missing.
 - Shards are read from the client (`shards`, `latency`, `is_ready()`), once a second.
-- To attribute an API error to the command or event that made it, the SDK wraps the gateway parsers of the client's connection state (`client._connection.parsers`). It is the only private part of discord.py the SDK touches, and it has kept the same shape since discord.py 1.0. Without it, everything else keeps working.
+- To attribute an API error to the command or event that made it, the SDK wraps the gateway parsers of the client's connection state (`client._connection.parsers`), the same in discord.py and disnake.
+- A listener that raises fails its span: the SDK wraps `client._run_event`, through which both libraries run listeners. Commands, views and modals that raise are read from the logs of discord.py.
 
-A rate limit is a 429 Discord answered, or a bucket a response says is exhausted: discord.py then waits for its reset before the request returns, and that wait is counted.
+A rate limit is a 429 Discord answered, or a bucket a response says is exhausted: the library then waits for its reset before the request returns, and that wait is counted.
 
-Each Discord event the bot listens to (`on_message`, `on_member_join`…) gets a span that lasts until its listeners finish. discord.py starts every listener as a task while it parses the event, so the SDK swaps the task factory of the event loop for that parse only, a public asyncio API, to know which tasks belong to the event. Events without listeners get no span.
+Each Discord event the bot listens to (`on_message`, `on_member_join`…) gets a span that lasts until its listeners finish. Both libraries start every listener as a task while they parse the event, so the SDK swaps the task factory of the event loop for that parse only, a public asyncio API, to know which tasks belong to the event. Events without listeners get no span.
 
-Forks of discord.py (py-cord, nextcord, disnake) are not supported.
+### disnake
+
+- The few requests between the login and the connection to the gateway are not seen: the SDK joins the session of disnake when the bot connects.
+- disnake prints the errors of slash commands and views instead of logging them: those spans are not marked as failed. Their failed responses are still counted.
+
+Other forks of discord.py (py-cord, nextcord) are not supported.
 
 ---
 

@@ -1,12 +1,12 @@
 [project]
 name = "upbot-discord-bot-monitoring"
-version = "0.2.1"
-description = "Upbot monitoring for discord.py bots: uptime, shards, commands, traces, rate limits and memory"
+version = "0.3.0"
+description = "Upbot monitoring for discord.py and disnake bots: uptime, shards, commands, traces, rate limits and memory"
 readme = "README.md"
 license = { file = "LICENSE" }
 authors = [{ name = "Upbot" }]
 requires-python = ">=3.9"
-keywords = ["apm", "discord", "discord-bot", "discord.py", "monitoring", "opentelemetry", "rate-limit", "shards", "upbot", "uptime"]
+keywords = ["apm", "discord", "discord-bot", "discord.py", "disnake", "monitoring", "opentelemetry", "rate-limit", "shards", "upbot", "uptime"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Framework :: AsyncIO",
@@ -16,9 +16,12 @@ classifiers = [
     "Topic :: System :: Monitoring",
     "Typing :: Typed",
 ]
-dependencies = ["discord.py>=2.0.0"]
+# The bot brings its Discord library: discord.py or disnake, both on aiohttp
+dependencies = ["aiohttp>=3.7.4"]
 
 [project.optional-dependencies]
+discord = ["discord.py>=2.0.0"]
+disnake = ["disnake>=2.4.0"]
 otel = [
     "opentelemetry-api>=1.20.0",
     "opentelemetry-sdk>=1.20.0",
@@ -41,6 +44,7 @@ module-name = "upbot_discord"
 [dependency-groups]
 dev = [
     "discord-py>=2.0.0",
+    "disnake>=2.4.0",
     "opentelemetry-api>=1.20.0",
     "opentelemetry-sdk>=1.20.0",
     "opentelemetry-instrumentation>=0.41b0",

@@ -175,7 +175,13 @@ class InteractionCollector:
         aggregate["latency_sum_ms"] += latency
         aggregate["latency_buckets"][bucket_index(latency)] += 1
 
-    async def on_request_end(self, callback_id: Optional[str], token: Optional[str], response: Any) -> None:
+    async def on_request_end(
+        self,
+        callback_id: Optional[str],
+        token: Optional[str],
+        response: Any,
+        sent_type: Optional[int] = None,
+    ) -> None:
         if callback_id is not None:
             tracked = self._by_id.get(callback_id)
 
@@ -188,7 +194,10 @@ class InteractionCollector:
                 await self._on_failure(tracked, await error_code(response, status))
                 return
 
-            if await self._callback_type(response) in _DEFERRED_CALLBACKS:
+            # Sent back by Discord when discord.py asks for it, else read from the request body
+            callback_type = await self._callback_type(response)
+
+            if (callback_type if callback_type is not None else sent_type) in _DEFERRED_CALLBACKS:
                 tracked.awaiting_follow_up = True
             else:
                 self._end_span(tracked, None)

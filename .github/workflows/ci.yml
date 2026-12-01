@@ -17,12 +17,12 @@ jobs:
       - run: uv run ruff format --check src tests
 
   test:
-    name: discord.py ${{ matrix.discordpy }} on Python ${{ matrix.python }}
+    name: ${{ matrix.discordpy == 'latest' && 'Latest' || 'Oldest' }} discord.py and disnake on Python ${{ matrix.python }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # 2.0.0 is the oldest supported (http_trace), then the latest release
+        # The oldest supported (discord.py 2.0 for http_trace, disnake 2.4), then the latest releases
         discordpy: ["2.0.0", "latest"]
         python: ["3.9", "3.11", "3.13"]
     steps:
@@ -33,7 +33,10 @@ jobs:
           if [ "${{ matrix.discordpy }}" = "latest" ]; then
             uv run --python ${{ matrix.python }} pytest
           else
-            uv run --isolated --python ${{ matrix.python }} --with "discord.py==${{ matrix.discordpy }}" pytest
+            # disnake 2.4 pins an aiohttp that does not build on Python 3.13
+            disnake="disnake==2.4.0"
+            if [ "${{ matrix.python }}" = "3.13" ]; then disnake="disnake"; fi
+            uv run --isolated --python ${{ matrix.python }} --with "discord.py==${{ matrix.discordpy }}" --with "$disnake" pytest
           fi
 
   main:

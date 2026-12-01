@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from types import SimpleNamespace
 from typing import Any, Callable, Optional
 
@@ -8,12 +9,20 @@ from .collectors.rate_limits import RateLimitCollector
 from .logger import logger
 from .routes import api_path, interaction_callback, normalize_route, webhook_token
 
+_MISSING = object()
+
+#: The callback type is the first "type" of an interaction response body, JSON or multipart.
+_CALLBACK_TYPE = re.compile(rb'"type"\s*:\s*(\d+)')
+
 
 class HttpObserver:
     """
-    Follows the REST requests of discord.py through `http_trace`, the aiohttp trace configuration
-    discord.py takes since 2.0: interaction responses, 429s and invalid requests. Every callback
-    swallows its own errors, the requests of the bot are never affected.
+    Follows the REST requests of the Discord library through aiohttp trace configurations:
+    interaction responses, rate limits and invalid requests. Every callback swallows its own
+    errors, the requests of the bot are never affected.
+
+    discord.py takes a trace configuration since 2.0 (`http_trace`) and hands it to the session it
+    opens at login. disnake takes none: the monitor joins its session once it is open.
     """
 
     def __init__(
@@ -25,62 +34,74 @@ class HttpObserver:
         self._interactions = interactions
         self._rate_limits = rate_limits
         self._on_first_request = on_first_request
+        self._http: Any = None
+        self.attached = False
 
     def attach(self, client: Any) -> bool:
-        """Follows the requests of the client: through http_trace before its login, its session after."""
+        """Follows the requests of the client, or waits for its session when it has none yet."""
         http = getattr(client, "http", None)
+        self._http = http
 
-        if http is None or not hasattr(http, "http_trace"):
-            logger.warning(
-                "This discord.py version has no http_trace, interactions and rate limits are not measured"
-            )
+        if http is None:
+            logger.warning("The client has no HTTP client, interactions and rate limits are not measured")
             return False
 
         import aiohttp
 
-        trace = http.http_trace
+        trace = getattr(http, "http_trace", _MISSING)
+        # The session opens with the login. Not client.user: disnake sets it to a sentinel, not None
+        logged_in = isinstance(getattr(http, "_HTTPClient__session", None), aiohttp.ClientSession)
 
-        if getattr(client, "user", None) is None and (trace is None or not trace.on_request_start.frozen):
+        if trace is not _MISSING and not logged_in and (trace is None or not trace.on_request_start.frozen):
             # Before the login: discord.py hands this trace configuration to the session it opens
             if trace is None:
                 trace = aiohttp.TraceConfig()
                 http.http_trace = trace
 
             self._add_callbacks(trace)
+            self.attached = True
 
             return True
 
-        return self._attach_to_session(http)
+        # disnake before its login: its session opens with the login, joined on the first event
+        return self.attach_to_session(warn=logged_in)
 
-    def _attach_to_session(self, http: Any) -> bool:
+    def attach_to_session(self, warn: bool = True) -> bool:
         """
-        Created after the login, in setup_hook or on_ready: the session of discord.py is already
-        open. aiohttp reads the trace configurations of a session on every request, so one added to
-        its list still sees every request after it. Both attributes are private: without them the
-        monitor only misses the REST metrics.
+        Joins the open session of the library: after the login with discord.py (setup_hook,
+        on_ready), always with disnake. aiohttp reads the trace configurations of a session on every
+        request, so one added to its list sees every request after it. Both attributes are
+        private: without them the monitor only misses the REST metrics.
         """
+        if self.attached or self._http is None:
+            return self.attached
+
         import aiohttp
 
-        session = getattr(http, "_HTTPClient__session", None)
+        session = getattr(self._http, "_HTTPClient__session", None)
         configs = getattr(session, "_trace_configs", None)
 
         if not isinstance(session, aiohttp.ClientSession) or session.closed or not isinstance(configs, list):
-            logger.warning(
-                "BotMonitor was created after the client logged in and its HTTP session is out of reach: "
-                "interactions and rate limits are not measured, create it before client.start()"
-            )
+            if warn:
+                logger.warning(
+                    "The HTTP session of the client is out of reach: "
+                    "interactions and rate limits are not measured"
+                )
+
             return False
 
         trace = aiohttp.TraceConfig()
         self._add_callbacks(trace)
         trace.freeze()
         configs.append(trace)
-        logger.debug("Attached to the HTTP session discord.py already opened")
+        self.attached = True
+        logger.debug("Joined the HTTP session the library opened")
 
         return True
 
     def _add_callbacks(self, trace: Any) -> None:
         trace.on_request_start.append(self._on_request_start)
+        trace.on_request_chunk_sent.append(self._on_request_chunk_sent)
         trace.on_request_end.append(self._on_request_end)
         trace.on_request_exception.append(self._on_request_exception)
 
@@ -111,6 +132,24 @@ class HttpObserver:
         except Exception:
             logger.debug("Failed to observe a request start", exc_info=True)
 
+    async def _on_request_chunk_sent(self, session: Any, ctx: SimpleNamespace, params: Any) -> None:
+        """
+        The type of an interaction response, from its body: disnake does not ask Discord to send it
+        back like discord.py does, and a deferred response is only known from it.
+        """
+        try:
+            request = getattr(ctx, "upbot_request", None)
+
+            if request is None or request[2] is None or getattr(ctx, "upbot_callback_type", None) is not None:
+                return
+
+            match = _CALLBACK_TYPE.search(bytes(params.chunk[:4096]))
+
+            if match is not None:
+                ctx.upbot_callback_type = int(match.group(1))
+        except Exception:
+            logger.debug("Failed to read an interaction response body", exc_info=True)
+
     async def _on_request_end(self, session: Any, ctx: SimpleNamespace, params: Any) -> None:
         try:
             request = self._request(ctx, params)
@@ -121,7 +160,9 @@ class HttpObserver:
             _, route, callback_id, token = request
 
             if self._interactions is not None:
-                await self._interactions.on_request_end(callback_id, token, params.response)
+                await self._interactions.on_request_end(
+                    callback_id, token, params.response, getattr(ctx, "upbot_callback_type", None)
+                )
 
             if self._rate_limits is not None:
                 await self._rate_limits.on_response(params.method, route, params.response)

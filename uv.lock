@@ -479,6 +479,41 @@ wheels = [
 ]
 
 [[package]]
+name = "disnake"
+version = "2.11.0"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version < '3.10'",
+]
+dependencies = [
+    { name = "aiohttp", version = "3.13.5", source = { registry = "https://pypi.org/simple" } },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ac/7f/c3d6f636ee1c2926f4ad15e819b9c3f9cb4b476c7c963910ab42cc56c5a0/disnake-2.11.0.tar.gz", hash = "sha256:e5e32556a38842e51f28040d71f0649902e42160e99c44e9a2c0d171244b8674", size = 1099438, upload-time = "2025-09-11T17:39:09.853Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/10/2b/8a7e60c0772e0eae260256a090b919de1a7f4c0b897e33c34667660efb1e/disnake-2.11.0-py3-none-any.whl", hash = "sha256:50fe5f8bb5c5b568655a9ec48f647645ced9086863e285c2dc7b17424092970b", size = 1162693, upload-time = "2025-09-11T17:39:08.165Z" },
+]
+
+[[package]]
+name = "disnake"
+version = "2.12.2"
+source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.13'",
+    "python_full_version >= '3.11' and python_full_version < '3.13'",
+    "python_full_version == '3.10.*'",
+]
+dependencies = [
+    { name = "aiohttp", version = "3.14.5", source = { registry = "https://pypi.org/simple" } },
+    { name = "typing-extensions" },
+    { name = "yarl", version = "1.25.1", source = { registry = "https://pypi.org/simple" } },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/c2/4d/36dbecc53a0d3436df08fb8049396ab7d63340980d22a8680ee29a82eb0e/disnake-2.12.2.tar.gz", hash = "sha256:5e1e71dbbb18595ed8767262bc908aa66eab5e2cb86bfca7f3b20754e6a5433f", size = 1085589, upload-time = "2026-10-08T13:26:21.823Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e7/7f/e87b988c8b1372a211ecea08314ddb9be6cff28189425b01217a0561898e/disnake-2.12.2-py3-none-any.whl", hash = "sha256:bf2a4ec192331796b2b16c1344d556ce104fa9b3144aaecff09f96680a9fa348", size = 1185067, upload-time = "2026-10-08T13:26:19.379Z" },
+]
+
+[[package]]
 name = "exceptiongroup"
 version = "1.3.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1851,13 +1886,21 @@ wheels = [
 
 [[package]]
 name = "upbot-discord-bot-monitoring"
-version = "0.2.1"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
-    { name = "discord-py" },
+    { name = "aiohttp", version = "3.13.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
+    { name = "aiohttp", version = "3.14.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
 ]
 
 [package.optional-dependencies]
+discord = [
+    { name = "discord-py" },
+]
+disnake = [
+    { name = "disnake", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
+    { name = "disnake", version = "2.12.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
+]
 otel = [
     { name = "opentelemetry-api", version = "1.41.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
     { name = "opentelemetry-api", version = "1.45.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
@@ -1870,6 +1913,8 @@ otel = [
 [package.dev-dependencies]
 dev = [
     { name = "discord-py" },
+    { name = "disnake", version = "2.11.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
+    { name = "disnake", version = "2.12.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
     { name = "opentelemetry-api", version = "1.41.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
     { name = "opentelemetry-api", version = "1.45.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.10'" },
     { name = "opentelemetry-instrumentation", version = "0.62b1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.10'" },
@@ -1885,16 +1930,19 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "discord-py", specifier = ">=2.0.0" },
+    { name = "aiohttp", specifier = ">=3.7.4" },
+    { name = "discord-py", marker = "extra == 'discord'", specifier = ">=2.0.0" },
+    { name = "disnake", marker = "extra == 'disnake'", specifier = ">=2.4.0" },
     { name = "opentelemetry-api", marker = "extra == 'otel'", specifier = ">=1.20.0" },
     { name = "opentelemetry-instrumentation", marker = "extra == 'otel'", specifier = ">=0.41b0" },
     { name = "opentelemetry-sdk", marker = "extra == 'otel'", specifier = ">=1.20.0" },
 ]
-provides-extras = ["otel"]
+provides-extras = ["discord", "disnake", "otel"]
 
 [package.metadata.requires-dev]
 dev = [
     { name = "discord-py", specifier = ">=2.0.0" },
+    { name = "disnake", specifier = ">=2.4.0" },
     { name = "opentelemetry-api", specifier = ">=1.20.0" },
     { name = "opentelemetry-instrumentation", specifier = ">=0.41b0" },
     { name = "opentelemetry-sdk", specifier = ">=1.20.0" },

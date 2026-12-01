@@ -21,6 +21,7 @@ from .collectors.shards import ShardCollector, total_shard_count
 from .errors import SpanErrors
 from .gateway import GatewayHooks
 from .http import HttpObserver
+from .library import detect_library
 from .logger import enable_debug, logger
 from .release import detect_release
 from .sampling import TraceSampling, set_remote_sampling
@@ -40,34 +41,14 @@ STATUS_POLL_INTERVAL = 1.0
 SHUTDOWN_TIMEOUT = 5.0
 
 
-def library_version() -> str:
-    """The Discord library providing the `discord` module: discord.py, or a fork using its name."""
-    from importlib.metadata import PackageNotFoundError, version
-
-    # Python 3.9 does not normalize distribution names: discord.py is installed as discord_py
-    for name, candidates in (
-        ("discord.py", ("discord.py", "discord-py", "discord_py")),
-        ("py-cord", ("py-cord", "py_cord")),
-    ):
-        for candidate in candidates:
-            try:
-                return f"{name} {version(candidate)}"
-            except PackageNotFoundError:
-                continue
-
-    import discord
-
-    return f"discord {getattr(discord, '__version__', 'unknown')}"
-
-
 class BotMonitor:
     """
     Sends one report per process at a regular interval: the status of every shard it owns, plus
-    interaction and REST metrics aggregated since the previous report. Works with `discord.Client`,
-    `commands.Bot` and their auto-sharded versions.
+    interaction and REST metrics aggregated since the previous report. Works with the clients and
+    bots of discord.py and disnake, sharded or not.
 
-    Create it before `client.start()` or `client.run()`: it follows the REST requests through the
-    `http_trace` of the client, which is only read when the client logs in.
+    Create it before `client.run()`, or in `setup_hook`: it follows the REST requests of the client
+    through its HTTP session.
     """
 
     def __init__(
@@ -103,7 +84,7 @@ class BotMonitor:
         self.client = client
         self._interval = _clamp_interval(interval)
         self._instance_id = str(uuid.uuid4())
-        self._library = library_version()
+        self._library = detect_library(client)
         self._tracing = Tracing()
         self._issues = GuildIssueCollector()
         self._shards = ShardCollector(client)
@@ -134,8 +115,11 @@ class BotMonitor:
         if self._rate_limits is not None:
             self._rate_limits.issues = self._issues
 
-        if not self._library.startswith("discord.py"):
-            logger.warning("BotMonitor supports discord.py, %s may not report everything", self._library)
+        if not self._library.supported:
+            logger.warning(
+                "BotMonitor supports discord.py and disnake, %s may not report everything",
+                self._library.label,
+            )
 
         token = token or os.environ.get("UPBOT_TOKEN")
 
@@ -147,18 +131,19 @@ class BotMonitor:
 
         self._transport = Transport(_resolve_endpoint(endpoint), token, self._tracing)
         self._gateway = GatewayHooks(
-            client, self._interactions, events, self._ensure_started, self._tracing if tracing else None
+            client, self._interactions, events, self._on_gateway_ready, self._tracing if tracing else None
         )
         self._gateway.register()
         # Listeners and commands that raise mark their span failed, only when spans can be recorded
         self._span_errors: Optional[SpanErrors] = (
-            SpanErrors() if tracing and self._tracing.available else None
+            SpanErrors(client) if tracing and self._tracing.available else None
         )
 
         if self._span_errors is not None:
             self._span_errors.register()
 
-        HttpObserver(self._interactions, self._rate_limits, self._ensure_started).attach(client)
+        self._http = HttpObserver(self._interactions, self._rate_limits, self._ensure_started)
+        self._http.attach(client)
         self._patch_close()
 
         try:
@@ -219,6 +204,11 @@ class BotMonitor:
             self._spawn(self._transport.close())
 
     # Lifecycle
+
+    def _on_gateway_ready(self) -> None:
+        # disnake opens its HTTP session at login, before the gateway: it is open by READY
+        self._http.attach_to_session()
+        self._ensure_started()
 
     def _ensure_started(self) -> None:
         if self._task is not None or self._destroyed or self._transport is None:
@@ -355,7 +345,7 @@ class BotMonitor:
         report: dict[str, Any] = {
             "instance_id": self._instance_id,
             "sdk_version": __version__,
-            "library": self._library,
+            "library": self._library.label,
             "runtime": f"python {platform.python_version()}",
             "shard_count": max(total_shard_count(self.client), len(shards)),
             "memory_usage": round(rss_bytes() / 1024 / 1024, 2),

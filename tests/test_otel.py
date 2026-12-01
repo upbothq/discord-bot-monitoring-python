@@ -280,7 +280,7 @@ def test_a_listener_error_logged_by_discord_py_fails_its_span():
     memory = Memory()
     tracer_provider = TracerProvider()
     tracer_provider.add_span_processor(SimpleSpanProcessor(memory))
-    errors = SpanErrors()
+    errors = SpanErrors(object())
     errors.register()
 
     try:

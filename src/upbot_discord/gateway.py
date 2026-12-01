@@ -11,8 +11,8 @@ from .tracing import InteractionSpan, Tracing
 #: Spans of events whose listeners never finish are closed after this delay.
 EVENT_SPAN_MAX_DURATION = 60.0
 
-#: discord.py names the task of each listener after its event, e.g. "discord.py: on_message".
-_LISTENER_TASK_PREFIX = "discord.py: on_"
+#: discord.py and disnake name the task of each listener after its event: "discord.py: on_message".
+_LISTENER_TASK_PREFIXES = ("discord.py: on_", "disnake: on_")
 
 #: Gateway events left out: interactions have their own context, the others carry no guild work
 #: worth attributing or are too frequent to be worth the wrapper.
@@ -261,8 +261,12 @@ class _EventTrace:
             get_name = getattr(task, "get_name", None)
             task_name = get_name() if get_name is not None else ""
 
-            if task_name.startswith(_LISTENER_TASK_PREFIX):
-                event = task_name[len(_LISTENER_TASK_PREFIX) :]
+            prefix = next(
+                (prefix for prefix in _LISTENER_TASK_PREFIXES if task_name.startswith(prefix)), None
+            )
+
+            if prefix is not None:
+                event = task_name[len(prefix) :]
                 span.rename(f"event {event}")
                 span.set_attribute("discord.event.name", event)
                 break

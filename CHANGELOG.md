@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- disnake 2.4 and later is supported, next to discord.py: the library is read from the client.
+- The SDK no longer installs discord.py, it uses the Discord library of the bot. Install it with the `discord` or `disnake` extra if you want pip to check it.
+- Without `http_trace` (disnake), the SDK joins the HTTP session of the library once the bot connects to the gateway.
+- A deferred interaction response is read from the request body when Discord does not send its type back.
+- A listener that raises fails its span through `_run_event`, also when `on_error` is overridden or prints instead of logging.
+
 ## 0.2.1
 
 - A monitor created in `setup_hook` or after the login measures interactions and rate limits too: it joins the HTTP session discord.py already opened.
