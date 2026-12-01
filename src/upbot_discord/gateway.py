@@ -1,10 +1,18 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Callable, Optional
 
 from .collectors.interactions import InteractionCollector
 from .context import DiscordContext, current_context, snowflake
 from .logger import logger
+from .tracing import InteractionSpan, Tracing
+
+#: Spans of events whose listeners never finish are closed after this delay.
+EVENT_SPAN_MAX_DURATION = 60.0
+
+#: discord.py names the task of each listener after its event, e.g. "discord.py: on_message".
+_LISTENER_TASK_PREFIX = "discord.py: on_"
 
 #: Gateway events left out: interactions have their own context, the others carry no guild work
 #: worth attributing or are too frequent to be worth the wrapper.
@@ -55,10 +63,13 @@ class GatewayHooks:
         interactions: Optional[InteractionCollector],
         events: bool,
         on_ready: Callable[[], None],
+        tracing: Optional[Tracing] = None,
     ) -> None:
         self._client = client
         self._interactions = interactions
         self._events = events
+        # Event spans cost a task factory swap per event: only when OpenTelemetry is there
+        self._tracing = tracing if tracing is not None and tracing.available else None
         self._on_ready = on_ready
         self._originals: dict[str, Parser] = {}
         self._parsers: Optional[dict[str, Parser]] = None
@@ -147,18 +158,131 @@ class GatewayHooks:
 
     def _wrap_event(self, event: str, original: Parser) -> Parser:
         name = EVENT_NAMES.get(event, event.lower())
+        tracing = self._tracing
 
         def parse_event(data: Any) -> Any:
             guild_id = snowflake(data.get("guild_id")) if isinstance(data, dict) else None
+            trace = _EventTrace(tracing, name, guild_id) if tracing is not None else None
 
-            if guild_id is None:
+            if guild_id is None and trace is None:
                 return original(data)
 
-            token = current_context.set(DiscordContext(guild_id=guild_id, type="event", name=name))
+            token = (
+                current_context.set(DiscordContext(guild_id=guild_id, type="event", name=name))
+                if guild_id is not None
+                else None
+            )
+            restore = trace.install() if trace is not None else None
 
             try:
                 return original(data)
             finally:
-                current_context.reset(token)
+                if restore is not None and trace is not None:
+                    restore()
+                    trace.finish()
+
+                if token is not None:
+                    current_context.reset(token)
 
         return parse_event
+
+
+class _EventTrace:
+    """
+    The span of one gateway event, around the listeners discord.py starts for it. discord.py starts
+    each listener as a task while it parses the event: the task factory of the loop is swapped for
+    that synchronous parse only, opens the span with the first task, so every task copies it, and
+    the span ends once they all finished. Events nobody listens to start no task and get no span.
+    """
+
+    def __init__(self, tracing: Tracing, name: str, guild_id: Optional[str]) -> None:
+        self._tracing = tracing
+        self._name = name
+        self._guild_id = guild_id
+        self._span: Optional[InteractionSpan] = None
+        self._token: Optional[object] = None
+        self._started = False
+        self._tasks: list[asyncio.Future[Any]] = []
+
+    def install(self) -> Optional[Callable[[], None]]:
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+
+        previous = loop.get_task_factory()
+
+        def factory(loop: asyncio.AbstractEventLoop, coro: Any, **kwargs: Any) -> asyncio.Future[Any]:
+            self._start()
+            task = (
+                previous(loop, coro, **kwargs)
+                if previous is not None
+                else asyncio.Task(coro, loop=loop, **kwargs)
+            )
+            self._tasks.append(task)
+
+            return task
+
+        loop.set_task_factory(factory)
+
+        def restore() -> None:
+            # Another library may have set its own factory meanwhile, it stays then
+            if loop.get_task_factory() is factory:
+                loop.set_task_factory(previous)
+
+        return restore
+
+    def _start(self) -> None:
+        if self._started:
+            return
+
+        self._started = True
+
+        try:
+            self._span = self._tracing.start(
+                f"event {self._name}",
+                {"discord.event.name": self._name, "discord.guild.id": self._guild_id or ""},
+            )
+            self._token = self._span.attach() if self._span is not None else None
+        except Exception:  # pragma: no cover, a broken tracer must not break the bot
+            logger.debug("Failed to start an event span", exc_info=True)
+
+    def finish(self) -> None:
+        span = self._span
+
+        if span is None:
+            return
+
+        if self._token is not None:
+            span.detach(self._token)
+
+        # The listener tasks carry the discord.py name of the event: "message" for MESSAGE_CREATE
+        for task in self._tasks:
+            get_name = getattr(task, "get_name", None)
+            task_name = get_name() if get_name is not None else ""
+
+            if task_name.startswith(_LISTENER_TASK_PREFIX):
+                event = task_name[len(_LISTENER_TASK_PREFIX) :]
+                span.rename(f"event {event}")
+                span.set_attribute("discord.event.name", event)
+                break
+
+        pending = [task for task in self._tasks if not task.done()]
+
+        if not pending:
+            span.end()
+            return
+
+        remaining = len(pending)
+        timer = asyncio.get_running_loop().call_later(EVENT_SPAN_MAX_DURATION, span.end)
+
+        def on_done(_: asyncio.Future[Any]) -> None:
+            nonlocal remaining
+            remaining -= 1
+
+            if remaining == 0:
+                timer.cancel()
+                span.end()
+
+        for task in pending:
+            task.add_done_callback(on_done)

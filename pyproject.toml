@@ -1,6 +1,6 @@
 [project]
 name = "upbot-discord-bot-monitoring"
-version = "0.1.0"
+version = "0.2.0"
 description = "Upbot monitoring for discord.py bots: uptime, shards, commands, traces, rate limits and memory"
 readme = "README.md"
 license = { file = "LICENSE" }

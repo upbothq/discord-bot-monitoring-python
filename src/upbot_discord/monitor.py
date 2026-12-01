@@ -145,7 +145,9 @@ class BotMonitor:
             return
 
         self._transport = Transport(_resolve_endpoint(endpoint), token, self._tracing)
-        self._gateway = GatewayHooks(client, self._interactions, events, self._ensure_started)
+        self._gateway = GatewayHooks(
+            client, self._interactions, events, self._ensure_started, self._tracing if tracing else None
+        )
         self._gateway.register()
         HttpObserver(self._interactions, self._rate_limits, self._ensure_started).attach(client)
         self._patch_close()

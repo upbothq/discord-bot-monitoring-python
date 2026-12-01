@@ -31,11 +31,12 @@ def _float_header(headers: Any, name: str) -> Optional[float]:
 
 class RateLimitCollector:
     """
-    Counts the 429 responses per route and the invalid requests (401, 403 and non-shared 429) that
+    Counts the rate limits per route and the invalid requests (401, 403 and non-shared 429) that
     Cloudflare bans an IP for when they reach 10 000 in 10 minutes.
 
-    discord.py waits on its own before an exhausted bucket, those waits are not 429 responses and are
-    not counted: what is counted is what Discord actually refused.
+    A rate limit is a 429 Discord answered, or a bucket the response says is exhausted: discord.py
+    then sleeps until the bucket resets before the request returns, which is the wait discord.js
+    reports with its rateLimited event.
     """
 
     def __init__(self) -> None:
@@ -47,11 +48,15 @@ class RateLimitCollector:
 
     async def on_response(self, method: str, route: str, response: Any) -> None:
         status = getattr(response, "status", 0)
+        headers = getattr(response, "headers", {}) or {}
+
+        if status < 400:
+            self._record_exhausted_bucket(method, route, headers)
+            return
 
         if status not in (401, 403, 429):
             return
 
-        headers = getattr(response, "headers", {}) or {}
         scope = headers.get("X-RateLimit-Scope")
 
         if status == 429 and self.enabled:
@@ -77,6 +82,21 @@ class RateLimitCollector:
 
         if status == 403:
             await self._record_issue(method, route, response)
+
+    def _record_exhausted_bucket(self, method: str, route: str, headers: Any) -> None:
+        """The last request a bucket allows: discord.py waits for its reset before going on."""
+        if not self.enabled or headers.get("X-RateLimit-Remaining") != "0":
+            return
+
+        reset_after = _float_header(headers, "X-RateLimit-Reset-After")
+
+        if not reset_after or reset_after <= 0:
+            return
+
+        entry = self._entry(route, method.upper(), "user", False)
+        entry["hits"] += 1
+        entry["max_retry_after_ms"] = max(entry["max_retry_after_ms"], round(reset_after * 1000))
+        logger.debug("Bucket of %s %s exhausted, discord.py waits %.2fs", method, route, reset_after)
 
     async def _record_issue(self, method: str, route: str, response: Any) -> None:
         """A 403 is a missing permission or access in a guild: attribute it to the command or event."""

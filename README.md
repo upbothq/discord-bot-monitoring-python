@@ -27,8 +27,8 @@
 - **Shards**: status, gateway ping, guilds and members, with a status change reported within seconds.
 - **Interactions**: p50/p95 response time, failed responses and commands left without an answer ("The application did not respond").
 - **Errors per server**: Discord API errors with the missing permission, attributed to the command or event that made them.
-- **Rate limits**: 429 responses per route, global ones, and invalid requests before Cloudflare bans your bot.
-- **Traces**: your SQL and HTTP calls inside every command, when OpenTelemetry is installed.
+- **Rate limits**: per route, global, and invalid requests before Cloudflare bans your bot.
+- **Traces**: your SQL and HTTP calls inside every command and event, when OpenTelemetry is installed.
 - **Memory**: discord.py cache sizes and the process memory.
 
 Works with discord.py 2.0 and later, `Client`, `commands.Bot` and their auto-sharded versions, on Python 3.9 and later.
@@ -67,9 +67,9 @@ With a `commands.Bot` started from `async with bot:`, create the monitor before 
 | --------------------- | ----------------------- | ------------------------------------------------------------ |
 | `token`               | `UPBOT_TOKEN`           | Monitor token from the Upbot dashboard.                      |
 | `interactions`        | `True`                  | Measure interactions.                                        |
-| `rate_limits`         | `True`                  | Count 429 responses and invalid requests.                    |
+| `rate_limits`         | `True`                  | Count rate limits and invalid requests.                      |
 | `tracing`             | `True`                  | Trace interactions when OpenTelemetry is set up.             |
-| `events`              | `True`                  | Attribute the API errors of event listeners to their server. |
+| `events`              | `True`                  | Follow the Discord events the bot listens to.                |
 | `interval`            | `10`                    | Report interval in seconds.                                  |
 | `normalize_custom_id` | IDs replaced with `*`   | Groups dynamic custom IDs, e.g. `ticket:close:*`.            |
 | `debug`               | `False`                 | Log what the SDK does.                                       |
@@ -123,7 +123,9 @@ The SDK only reads public state of discord.py, with one exception:
 - Shards are read from the client (`shards`, `latency`, `is_ready()`), once a second.
 - To attribute an API error to the command or event that made it, the SDK wraps the gateway parsers of the client's connection state (`client._connection.parsers`). It is the only private part of discord.py the SDK touches, and it has kept the same shape since discord.py 1.0. Without it, everything else keeps working.
 
-discord.py waits on its own before an exhausted rate limit bucket. Those waits are not 429 responses and are not counted: the rate limits shown are the requests Discord actually refused.
+A rate limit is a 429 Discord answered, or a bucket a response says is exhausted: discord.py then waits for its reset before the request returns, and that wait is counted.
+
+Each Discord event the bot listens to (`on_message`, `on_member_join`…) gets a span that lasts until its listeners finish. discord.py starts every listener as a task while it parses the event, so the SDK swaps the task factory of the event loop for that parse only, a public asyncio API, to know which tasks belong to the event. Events without listeners get no span.
 
 Forks of discord.py (py-cord, nextcord, disnake) are not supported.
 

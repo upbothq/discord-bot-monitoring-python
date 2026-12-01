@@ -83,3 +83,32 @@ async def test_successful_responses_are_ignored():
     await collector.on_response("GET", "/users/@me", FakeResponse(200, {}))
 
     assert collector.snapshot() == ([], 0)
+
+
+async def test_exhausted_bucket_is_a_rate_limit_wait():
+    collector = RateLimitCollector()
+    exhausted = {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset-After": "0.250"}
+
+    await collector.on_response(
+        "PUT", "/channels/:id/messages/:id/reactions/:reaction/@me", FakeResponse(204, None, exhausted)
+    )
+    await collector.on_response(
+        "POST",
+        "/channels/:id/messages",
+        FakeResponse(200, {}, {"X-RateLimit-Remaining": "3", "X-RateLimit-Reset-After": "1"}),
+    )
+
+    rate_limits, invalid = collector.snapshot()
+
+    assert rate_limits == [
+        {
+            "route": "/channels/:id/messages/:id/reactions/:reaction/@me",
+            "method": "PUT",
+            "scope": "user",
+            "global": False,
+            "hits": 1,
+            "max_retry_after_ms": 250,
+        }
+    ]
+    # Waiting is not an invalid request
+    assert invalid == 0

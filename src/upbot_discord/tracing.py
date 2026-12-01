@@ -24,6 +24,12 @@ class InteractionSpan:
     def detach(self, token: object) -> None:
         self._api.context.detach(token)
 
+    def rename(self, name: str) -> None:
+        self._span.update_name(name)
+
+    def set_attribute(self, key: str, value: str) -> None:
+        self._span.set_attribute(key, value)
+
     def end(self, error: Optional[object] = None) -> None:
         if self._ended:
             return
@@ -61,6 +67,11 @@ class Tracing:
             self._api = _Api()
         except ImportError:
             logger.debug("opentelemetry-api is not installed, interactions are not traced")
+
+    @property
+    def available(self) -> bool:
+        """Whether opentelemetry-api is installed: spans may be recorded."""
+        return self._api is not None
 
     def start(self, name: str, attributes: dict[str, Any]) -> Optional[InteractionSpan]:
         api = self._api

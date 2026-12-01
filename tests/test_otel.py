@@ -32,6 +32,25 @@ class Holding(UpbotSpanExporter):
         return self._memory.export(self._held.release(spans))
 
 
+_GLOBAL_MEMORY: Memory | None = None
+
+
+def global_memory() -> Memory:
+    """The global tracer provider can only be set once per process: the tests share it, emptied."""
+    global _GLOBAL_MEMORY
+    from opentelemetry import trace
+
+    if _GLOBAL_MEMORY is None:
+        _GLOBAL_MEMORY = Memory()
+        tracer_provider = TracerProvider()
+        tracer_provider.add_span_processor(SimpleSpanProcessor(_GLOBAL_MEMORY))
+        trace.set_tracer_provider(tracer_provider)
+
+    _GLOBAL_MEMORY.spans.clear()
+
+    return _GLOBAL_MEMORY
+
+
 @pytest.fixture(autouse=True)
 def reset_sampling():
     yield
@@ -142,10 +161,7 @@ async def test_interaction_listeners_run_inside_the_interaction_span():
     from upbot_discord.gateway import GatewayHooks
     from upbot_discord.tracing import Tracing
 
-    memory = Memory()
-    tracer_provider = TracerProvider()
-    tracer_provider.add_span_processor(SimpleSpanProcessor(memory))
-    trace.set_tracer_provider(tracer_provider)
+    memory = global_memory()
     tasks = []
 
     def parse_interaction_create(data):
@@ -172,3 +188,62 @@ async def test_interaction_listeners_run_inside_the_interaction_span():
     assert child.name == "SELECT tickets"
     assert child.parent is not None and child.parent.span_id == root.context.span_id
     assert trace.get_current_span().get_span_context().is_valid is False
+
+
+async def test_event_listeners_run_inside_one_span_per_event():
+    """The listener tasks discord.py starts for a gateway event share its span, which ends with them."""
+    import asyncio
+    from types import SimpleNamespace
+
+    from opentelemetry import trace
+
+    from upbot_discord.context import current_context
+    from upbot_discord.gateway import GatewayHooks
+    from upbot_discord.tracing import Tracing
+
+    memory = global_memory()
+    loop = asyncio.get_running_loop()
+    factory_before = loop.get_task_factory()
+    tasks = []
+    seen = []
+    release = asyncio.Event()
+
+    async def on_message():
+        seen.append(current_context.get())
+        with trace.get_tracer("bot").start_as_current_span("INSERT messages"):
+            await release.wait()
+
+    def parse_message_create(data):
+        # What discord.py's dispatch does for each listener
+        tasks.append(loop.create_task(on_message(), name="discord.py: on_message"))
+
+    def parse_typing(data):
+        pass
+
+    client = SimpleNamespace(
+        _connection=SimpleNamespace(
+            parsers={"MESSAGE_CREATE": parse_message_create, "CHANNEL_UPDATE": parse_typing}
+        )
+    )
+    GatewayHooks(client, None, events=True, on_ready=lambda: None, tracing=Tracing()).register()
+
+    client._connection.parsers["MESSAGE_CREATE"]({"guild_id": "1200000000000000001"})
+    client._connection.parsers["CHANNEL_UPDATE"]({"guild_id": "1200000000000000001"})
+
+    assert loop.get_task_factory() is factory_before
+    await asyncio.sleep(0)
+    # The span lasts as long as its listeners
+    assert [span.name for span in memory.spans] == []
+
+    release.set()
+    await asyncio.gather(*tasks)
+
+    child, root = memory.spans
+
+    assert root.name == "event message"
+    assert root.attributes["discord.guild.id"] == "1200000000000000001"
+    assert child.name == "INSERT messages"
+    assert child.parent is not None and child.parent.span_id == root.context.span_id
+    assert seen[0].name == "message"
+    # An event without listeners starts no task and gets no span
+    assert len(memory.spans) == 2
