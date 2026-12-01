@@ -61,7 +61,7 @@ The SDK does not install a Discord library: it uses the one of your bot.
 
 Your bot shows up in Upbot within seconds. `token` defaults to the `UPBOT_TOKEN` environment variable.
 
-With a `commands.Bot`, you can also create it in `setup_hook`:
+With a discord.py `commands.Bot`, you can also create it in `setup_hook`:
 
 ```python
 class MyBot(commands.Bot):
