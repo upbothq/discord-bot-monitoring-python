@@ -222,6 +222,7 @@ async def test_interactions_and_guild_errors_through_discord_py(dash):
     client = ready_client()
     monitor = BotMonitor(client, token="test-token", endpoint=dash.endpoint)
     seen: list[Any] = []
+    handled = asyncio.Event()
 
     # The session discord.py would open on login, with the trace configuration of the client
     session = aiohttp.ClientSession(
@@ -239,9 +240,12 @@ async def test_interactions_and_guild_errors_through_discord_py(dash):
             await r.read()
         async with session.post(f"{base}/channels/1500000000000000001/messages") as r:
             await r.read()
+        handled.set()
 
     await log_in(client)
     client._connection.parsers["INTERACTION_CREATE"](command_payload(subcommand="create"))
+    # The first report goes out on ready: the listener must be done by then
+    await asyncio.wait_for(handled.wait(), 5)
     mark_ready(client)
     report = await dash.next_report()
 
