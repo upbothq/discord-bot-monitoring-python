@@ -89,9 +89,12 @@ Then import `upbot_discord.register` on the first line of your entry file, befor
 ```python
 import upbot_discord.register  # noqa: F401
 
+# isort: split
 import discord
 ...
 ```
+
+The `# isort: split` comment keeps isort and Ruff from sorting the import below discord.py.
 
 `register` instruments every library that has an OpenTelemetry instrumentation installed, and is configured from the environment:
 
