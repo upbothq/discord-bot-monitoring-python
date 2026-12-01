@@ -1,0 +1,63 @@
+[project]
+name = "upbot-discord-bot-monitoring"
+version = "0.1.0"
+description = "Upbot monitoring for discord.py bots: uptime, shards, commands, traces, rate limits and memory"
+readme = "README.md"
+license = { file = "LICENSE" }
+authors = [{ name = "Upbot" }]
+requires-python = ">=3.9"
+keywords = ["apm", "discord", "discord-bot", "discord.py", "monitoring", "opentelemetry", "rate-limit", "shards", "upbot", "uptime"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Framework :: AsyncIO",
+    "Intended Audience :: Developers",
+    "License :: Other/Proprietary License",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Monitoring",
+    "Typing :: Typed",
+]
+dependencies = ["discord.py>=2.0.0"]
+
+[project.optional-dependencies]
+otel = [
+    "opentelemetry-api>=1.20.0",
+    "opentelemetry-sdk>=1.20.0",
+    "opentelemetry-instrumentation>=0.41b0",
+]
+
+[project.urls]
+Homepage = "https://upbot.app/discord-bot-monitoring"
+Dashboard = "https://dash.upbot.app"
+Issues = "https://github.com/upbothq/discord-bot-monitoring-python/issues"
+Source = "https://github.com/upbothq/discord-bot-monitoring-python"
+
+[build-system]
+requires = ["uv_build>=0.8.0,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "upbot_discord"
+
+[dependency-groups]
+dev = [
+    "discord-py>=2.0.0",
+    "opentelemetry-api>=1.20.0",
+    "opentelemetry-sdk>=1.20.0",
+    "opentelemetry-instrumentation>=0.41b0",
+    "pytest>=8.0.0",
+    "pytest-asyncio>=0.23.0",
+    "ruff>=0.8.0",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["UP007", "UP045", "RUF012"]

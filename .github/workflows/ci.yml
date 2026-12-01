@@ -1,0 +1,57 @@
+name: CI
+
+on: [push, pull_request]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run ruff check src tests
+      - run: uv run ruff format --check src tests
+
+  test:
+    name: discord.py ${{ matrix.discordpy }} on Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 2.0.0 is the oldest supported (http_trace), then the latest release
+        discordpy: ["2.0.0", "latest"]
+        python: ["3.9", "3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Test
+        run: |
+          if [ "${{ matrix.discordpy }}" = "latest" ]; then
+            uv run --python ${{ matrix.python }} pytest
+          else
+            uv run --isolated --python ${{ matrix.python }} --with "discord.py==${{ matrix.discordpy }}" pytest
+          fi
+
+  main:
+    name: discord.py master
+    runs-on: ubuntu-latest
+    # The development branch changes every day: a break there is reported without blocking the CI
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv run --isolated --python 3.13 --with "discord.py @ git+https://github.com/Rapptz/discord.py" pytest
+
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv build
+      - name: Import the wheel without the dev dependencies
+        run: uv run --isolated --no-project --with dist/*.whl python -c "import upbot_discord; print(upbot_discord.__version__)"
